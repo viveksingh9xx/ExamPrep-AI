@@ -1,542 +1,305 @@
-import streamlit as st
+"""ExamPrep AI — Dynamic Streamlit application for exam paper and syllabus analysis."""
+
+from __future__ import annotations
+
 from pypdf import PdfReader
-from collections import Counter
-import re
-def create_pdf_report(report_text):
-    buffer = BytesIO()
+import streamlit as st
 
-    doc = SimpleDocTemplate(buffer)
-    content = []
+from analyzer import (
+    analyze_topics,
+    compute_unit_summaries,
+    detect_years,
+    find_repeated_and_priority_questions,
+    parse_syllabus_units,
+)
+from pdf_report import create_pdf_report
 
-    for line in report_text.split("\n"):
-        content.append(Paragraph(line, style=None))
-        content.append(Spacer(1, 8))
 
-    doc.build(content)
-    buffer.seek(0)
+def extract_uploaded_text(uploaded_file) -> str:
+    """Extract plain text from an uploaded PDF or TXT file."""
+    uploaded_file.seek(0)
+    filename = uploaded_file.name.lower()
 
-    return buffer
-from io import BytesIO
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+    if filename.endswith(".txt"):
+        return uploaded_file.read().decode("utf-8", errors="replace").replace("\r", "")
+
+    reader = PdfReader(uploaded_file)
+    pages_text = [page.extract_text() or "" for page in reader.pages]
+    return "\n".join(pages_text).replace("\r", "")
+
 
 st.set_page_config(
     page_title="ExamPrep AI",
     page_icon="🎓",
-    layout="wide"
+    layout="wide",
 )
 
 st.title("📚 ExamPrep AI")
 st.sidebar.title("🎓 ExamPrep AI")
 st.sidebar.caption("Smart Exam Preparation")
-
 st.sidebar.divider()
-
 st.sidebar.markdown("### Navigation")
 st.sidebar.info("📊 Dashboard")
 st.sidebar.info("📚 Syllabus Analysis")
 st.sidebar.info("📄 Question Papers")
+st.sidebar.info("🔁 Repeated Questions")
 st.sidebar.info("📥 Download Reports")
-
 st.sidebar.divider()
 st.sidebar.caption("B.Tech CSE Minor Project")
+
 st.markdown("## 📊 Dashboard Overview")
 st.caption("Your exam preparation at a glance")
 
+# Placeholder updated after files are parsed so metrics stay accurate.
+dashboard_placeholder = st.empty()
 
-col1, col2, col3 = st.columns(3, gap="large")
-
-with col1:
-    st.metric("📄 Question Papers", len(question_files) if "question_files" in locals() and question_files else 0)
-
-with col2:
-    unit_count = 5
-
-if "chapter_names" in locals():
-    unit_count = len(chapter_names)
-
-st.metric(
-    "📚 Syllabus Units",
-    unit_count
-)
-    
-
-with col3:
-    topic_count = 7
-
-if "topics" in locals():
-    topic_count = len(topics)
-
-st.metric(
-    "🎯 Topics Analysed",
-    topic_count
-)
 st.subheader("Your Personal Exam Preparation Assistant 🎓")
-
-st.markdown("""
+st.markdown(
+    """
 Welcome to **ExamPrep AI** — a smart study assistant that analyses
-your syllabus and previous-year question papers.
+your syllabus and previous-year question papers for **any subject**.
 
-- Identify frequently repeated topics.
-- Discover important units.
-- Estimate exam topic priorities.
-- Download your analysis report.
-""")
-
-st.write("Prepare smarter using your syllabus and previous year papers.")
-
+- Dynamically extract units and topics from your syllabus.
+- Detect repeated and high-priority questions across previous papers.
+- Estimate exam topic and unit priorities.
+- Download your customized analysis report.
+"""
+)
 st.divider()
 
-# Subject information
+# 1. Subject information
 st.header("1. Enter Your Subject")
-
 subject = st.text_input(
     "Subject Name",
-    placeholder="Example: Data Structures and Algorithms"
+    placeholder="Example: Operating Systems, DBMS, Computer Networks, DSA...",
 )
-
 if subject:
     st.success(f"Subject selected: {subject}")
-    st.divider()
-
-st.header("2. Upload Your Syllabus")
-
-syllabus_file = st.file_uploader(
-    "Choose your syllabus PDF",
-    type=["pdf"]
-)
-if syllabus_file is not None:
-    syllabus_reader = PdfReader(syllabus_file)
-
-    syllabus_text = ""
-
-    for page in syllabus_reader.pages:
-        syllabus_text += page.extract_text() or ""
-
-    syllabus_text = syllabus_text.replace("\n", " ")
-
-    units = re.split(
-        r'UNIT[\s-]*[IVX0-9]+',
-        syllabus_text,
-        flags=re.IGNORECASE
-    )
-
-    st.write("Units detected:", len(units) - 1)
-
-    st.write("Unit headings found:", re.findall(
-        r'UNIT[\s-]*[IVX0-9]+',
-        syllabus_text,
-        flags=re.IGNORECASE
-    ))
-    st.success("Syllabus PDF uploaded and read successfully!")
-
-    st.write("Extracted syllabus text:")
-
-    st.text_area(
-        "Syllabus Content",
-        syllabus_text,
-        height=200
-    )
 st.divider()
 
-st.header("3. Upload Previous Year Question Papers")
-
-question_files = st.file_uploader(
-    "Choose previous year question papers",
-    type=["pdf"],
-    accept_multiple_files=True
+# 2. Syllabus upload & dynamic unit detection
+st.header("2. Upload Your Syllabus")
+syllabus_file = st.file_uploader(
+    "Choose your syllabus (PDF or TXT)",
+    type=["pdf", "txt"],
 )
-paper_texts = []
+
+syllabus_text = ""
+syllabus_units = []
+total_topics_count = 0
+
+if syllabus_file is not None:
+    syllabus_text = extract_uploaded_text(syllabus_file)
+    syllabus_units = parse_syllabus_units(syllabus_text)
+    total_topics_count = len(
+        {topic.lower() for unit in syllabus_units for topic in unit.topics}
+    )
+
+    st.success("Syllabus uploaded and parsed successfully!")
+    st.write(f"**Units detected:** {len(syllabus_units)} | **Topics extracted:** {total_topics_count}")
+
+    if syllabus_units:
+        st.write(
+            "**Unit headings found:**",
+            [f"{u.raw_label}: {u.title}" for u in syllabus_units],
+        )
+
+    with st.expander("View Extracted Syllabus Text"):
+        st.text_area(
+            "Syllabus Content",
+            syllabus_text,
+            height=200,
+        )
+st.divider()
+
+# 3. Question papers upload
+st.header("3. Upload Previous Year Question Papers")
+question_files = st.file_uploader(
+    "Choose previous year question papers (PDF or TXT)",
+    type=["pdf", "txt"],
+    accept_multiple_files=True,
+)
+
+papers_data: list[dict[str, str]] = []
 if question_files:
     st.subheader("Extracted Question Paper Text")
-
     for file in question_files:
-        file.seek(0)
-        reader = PdfReader(file)
-
-        paper_text = ""
-
-        for page in reader.pages:
-            paper_text += page.extract_text() or ""
-
-        st.write(f"File: {file.name}")
-        paper_texts.append(paper_text)
-
-        st.text_area(
-            f"Content of {file.name}",
-            paper_text,
-            height=200
+        paper_text = extract_uploaded_text(file)
+        years = detect_years(f"{file.name} {paper_text[:400]}")
+        primary_year = years[0] if years else ""
+        papers_data.append(
+            {
+                "name": file.name,
+                "year": primary_year,
+                "years_all": ", ".join(years),
+                "text": paper_text,
+            }
         )
+        with st.expander(f"📄 {file.name}" + (f" ({', '.join(years)})" if years else "")):
+            st.text_area(
+                f"Content of {file.name}",
+                paper_text,
+                height=180,
+                key=f"paper_{file.name}",
+            )
+
+# Populate dashboard metrics dynamically with real counts
+with dashboard_placeholder.container():
+    col1, col2, col3 = st.columns(3, gap="large")
+    with col1:
+        st.metric("📄 Question Papers", len(papers_data))
+    with col2:
+        st.metric("📚 Syllabus Units", len(syllabus_units))
+    with col3:
+        st.metric("🎯 Topics Analysed", total_topics_count)
+
 st.divider()
-question_bank = {
-    "Introduction": [
-        "Explain the classification of data structures.",
-        "Differentiate between linear and non-linear data structures.",
-        "Explain time and space complexity.",
-        "Explain Big O, Omega and Theta notations."
-    ],
 
-    "Stacks and Queues": [
-        "What is a Stack? Explain its operations.",
-        "Explain infix, prefix and postfix expressions.",
-        "Explain stack implementation using arrays.",
-        "What is a Circular Queue? Explain its operations.",
-        "Differentiate between a Linear Queue and Priority Queue."
-    ],
-
-    "Trees": [
-        "What is a Binary Search Tree? Explain its operations.",
-        "Explain inorder, preorder and postorder traversal.",
-        "Explain AVL trees and their rotations.",
-        "Differentiate between B-tree and B+ tree."
-    ],
-
-    "Graphs": [
-        "Explain graph terminology.",
-        "Explain Breadth First Search (BFS).",
-        "Explain Depth First Search (DFS).",
-        "Differentiate between BFS and DFS.",
-        "Explain minimum spanning trees."
-    ],
-
-    "Searching and Sorting": [
-        "Explain Linear Search and Binary Search.",
-        "Explain Bubble Sort with an example.",
-        "Explain Selection Sort and Insertion Sort.",
-        "Explain Merge Sort and Quick Sort.",
-        "Compare different sorting algorithms."
-    ]
-}
-unit_keywords = {
-    "Introduction": [
-        "classification of data structures",
-        "arrays",
-        "strings",
-        "time complexity",
-        "space complexity",
-        "asymptotic notations"
-    ],
-
-    "Stacks and Queues": [
-        "stack",
-        "infix",
-        "prefix",
-        "postfix",
-        "queue",
-        "circular queue",
-        "priority queue"
-    ],
-
-    "Trees": [
-        "binary tree",
-        "binary search tree",
-        "bst",
-        "tree traversal",
-        "inorder",
-        "preorder",
-        "postorder",
-        "avl",
-        "b-tree",
-        "b+ tree"
-    ],
-
-    "Graphs": [
-        "graph",
-        "bfs",
-        "breadth first search",
-        "dfs",
-        "depth first search",
-        "minimum spanning tree",
-        "shortest path"
-    ],
-
-    "Searching and Sorting": [
-        "linear search",
-        "binary search",
-        "bubble sort",
-        "selection sort",
-        "insertion sort",
-        "merge sort",
-        "quick sort"
-    ]
-}
-topics = {
-    "Stack": ["stack"],
-    "Queue": ["queue"],
-    "Binary Search Tree": ["binary search tree", "bst"],
-    "Tree Traversal": ["inorder", "preorder", "postorder"],
-        "Graphs": [
-        "graph",
-        "bfs",
-        "breadth first search",
-        "dfs",
-        "depth first search",
-        "minimum spanning tree",
-        "shortest path"
-    ],
-    "Sorting": ["sorting", "bubble sort", "merge sort", "quick sort"],
-    "Searching": ["linear search", "binary search"]
-}
-
-if st.button("Analyse My Papers"):
-    st.write("Starting analysis...")
-
-    if not subject:
+# 4. Run full dynamic analysis
+if st.button("Analyse My Papers", type="primary"):
+    if not subject.strip():
         st.warning("Please enter your subject name.")
-
-    elif syllabus_file is None:
-        st.warning("Please upload your syllabus.")
-
-    elif not question_files:
-        st.warning("Please upload previous year question papers.")
+    elif syllabus_file is None or not syllabus_text.strip():
+        st.warning("Please upload a readable syllabus PDF or TXT file.")
+    elif not papers_data:
+        st.warning("Please upload at least one previous year question paper.")
     else:
-        combined_papers_text = " ".join(paper_texts).lower()
+        st.success(f"Analysing **{subject.strip()}** across {len(papers_data)} question paper(s)...")
+
+        # Year-wise Paper Overview
         st.subheader("📅 Year-wise Question Paper Analysis")
+        for paper in papers_data:
+            year_display = paper["years_all"] if paper["years_all"] else "Year not detected (grouped by filename)"
+            st.markdown(f"- **{paper['name']}** — Year: {year_display}")
 
-        for file, paper_text in zip(question_files, paper_texts):
-            st.markdown(f"**{file.name}**")
+        # Unit-wise Chapter & Topic Display (Dynamic!)
+        st.subheader("📚 Unit-wise Chapter & Topic Analysis")
+        for unit in syllabus_units:
+            with st.expander(f"{unit.raw_label}: {unit.title} ({len(unit.topics)} topics)"):
+                if unit.topics:
+                    st.markdown("**Extracted Topics:** " + ", ".join(unit.topics))
+                st.write(unit.content)
 
-            year_matches = re.findall(
-                r'20\d{2}',
-                file.name + " " + paper_text
+        # Repeated & High-Priority Questions (Directly from Uploaded Papers!)
+        st.subheader("🔁 Repeated & Most Priority Questions")
+        repeated_groups = find_repeated_and_priority_questions(papers_data, syllabus_units)
+        actually_repeated = [g for g in repeated_groups if len(g.papers) > 1 or g.repeat_count > 1]
+
+        if actually_repeated:
+            st.success(f"Found {len(actually_repeated)} repeated question(s) across the uploaded papers!")
+        else:
+            st.info(
+                "No identical/near-duplicate wording repeated across multiple papers; "
+                "showing extracted questions ranked by priority and syllabus match."
             )
 
-            if year_matches:
-                st.write("Year:", ", ".join(sorted(set(year_matches))))
-            else:
-                st.write("Year could not be detected.")
-
-        st.success("PDFs received! Starting topic analysis...")
-                # UNIT-WISE CHAPTER DISPLAY
-        st.subheader("📚 Unit-wise Chapter Analysis")
-
-        unit_sections = re.split(
-            r'\bUnit\s*[-:]?\s*([1-5])\s*[–—-]\s*',
-            syllabus_text,
-            flags=re.IGNORECASE
-        )
-
-        chapter_names = {
-            1: "Introduction",
-            2: "Stacks and Queues",
-            3: "Trees",
-            4: "Graphs",
-            5: "Searching and Sorting"
-        }
-
-        for index in range(1, len(unit_sections), 2):
-            unit_number = int(unit_sections[index])
-            unit_content = unit_sections[index + 1].strip()
-
-            unit_content = re.sub(
-                r'\s+B\.Tech CSE.*$',
-                '',
-                unit_content,
-                flags=re.IGNORECASE
-            )
-
-            chapter = chapter_names[unit_number]
-
-            with st.expander(f"Unit {unit_number}: {chapter}"):
-                st.write(unit_content)
-                        # REPEATED TOPIC DETECTION ACROSS EXAM YEARS
-                # FINAL EXAM PRIORITY SCORE
-        st.subheader("🏆 Final Exam Priority Score")
-        score_data = []
-
-        year_sections = re.split(
-            r'Question Paper\s*[-–—]\s*(20\d{2})',
-            combined_papers_text,
-            flags=re.IGNORECASE
-        )
-
-        year_papers = {}
-
-        for index in range(1, len(year_sections), 2):
-            year = year_sections[index]
-            paper_content = year_sections[index + 1]
-            year_papers[year] = paper_content
-
-        total_years = len(year_papers)
-
-        for topic, keywords in topics.items():
-
-            appeared_years = []
-
-            for year, paper_content in year_papers.items():
-                if any(
-                    keyword.lower() in paper_content
-                    for keyword in keywords
-                ):
-                    appeared_years.append(year)
-
-            mention_count = sum(
-                combined_papers_text.count(keyword.lower())
-                for keyword in keywords
-            )
-
-            if total_years > 0:
-                coverage_score = (
-                    len(appeared_years) / total_years
-                ) * 60
-            else:
-                coverage_score = 0
-
-            frequency_score = min(mention_count / 5, 1) * 40
-
-            final_score = round(
-                coverage_score + frequency_score
-            )
-            score_data.append({
-                "Topic": topic,
-                "Score": final_score
-            })
-
-            if final_score >= 75:
-                priority = "🔴 High Priority"
-            elif final_score >= 45:
-                priority = "🟡 Medium Priority"
-            elif final_score > 0:
-                priority = "🟢 Low Priority"
-            else:
-                priority = "Not Detected"
-
-            st.write(
-                f"**{topic}:** {final_score}/100 — {priority}"
-            )
-
-            if appeared_years:
-                st.caption(
-                    f"Appeared in: {', '.join(appeared_years)} "
-                    f"| Mentions: {mention_count}"
+        if repeated_groups:
+            for idx, group in enumerate(repeated_groups[:20], start=1):
+                years_str = ", ".join(group.years) if group.years else ", ".join(group.papers)
+                st.markdown(
+                    f"**{idx}. {group.question}**  \n"
+                    f"{group.priority_label} ({group.priority_score}/100) | "
+                    f"Appeared **{group.repeat_count}x** in: `{years_str}` | "
+                    f"Unit: *{group.matched_unit}*"
                 )
+        else:
+            st.warning("Could not detect structured questions in the uploaded papers. Showing topic-level analysis below.")
+
+        # Dynamic Topic Priority Score
+        st.subheader("🏆 Final Exam Topic Priority Score")
+        topic_results = analyze_topics(syllabus_units, papers_data)
+
+        if topic_results:
+            for item in topic_results:
+                st.write(f"**{item.topic}** ({item.unit_title}): {item.score}/100 — {item.priority_label}")
+                details = item.appeared_years if item.appeared_years else item.appeared_papers
+                if details:
+                    st.caption(f"Appeared in: {', '.join(details)} | Mentions: {item.mention_count}")
+
             st.subheader("📊 Exam Priority Score Dashboard")
+            top_scored = topic_results[:15]
+            st.bar_chart(
+                {
+                    "Topic": [item.topic for item in top_scored],
+                    "Score": [item.score for item in top_scored],
+                },
+                x="Topic",
+                y="Score",
+            )
 
-        score_chart_data = {
-            "Topic": [item["Topic"] for item in score_data],
-            "Score": [item["Score"] for item in score_data]
-        }
+            st.subheader("📈 Topic Frequency Dashboard")
+            by_freq = sorted(topic_results, key=lambda x: (-x.mention_count, x.topic.lower()))[:15]
+            st.bar_chart(
+                {
+                    "Topic": [item.topic for item in by_freq],
+                    "Mentions": [item.mention_count for item in by_freq],
+                },
+                x="Topic",
+                y="Mentions",
+            )
+        else:
+            st.info("No syllabus topics could be extracted for scoring.")
 
-        st.bar_chart(
-            score_chart_data,
-            x="Topic",
-            y="Score"
-        )
-                
-
-        topic_counts = Counter()
-
-        for topic, keywords in topics.items():
-            for keyword in keywords:
-                topic_counts[topic] += combined_papers_text.count(keyword)
-        st.subheader("📊 Topic Frequency Analysis")
-
-        sorted_topics = topic_counts.most_common()
-        st.subheader("📈 Topic Frequency Dashboard")
-
-        chart_data = {
-            "Topic": [topic for topic, count in sorted_topics],
-            "Mentions": [count for topic, count in sorted_topics]
-        }
-
-        st.bar_chart(
-            chart_data,
-            x="Topic",
-            y="Mentions"
-        )
+        # Unit-wise Topic Frequency
         st.subheader("📊 Unit-wise Topic Frequency")
-
-        for chapter, keywords in unit_keywords.items():
-            unit_count = 0
-
-            for keyword in keywords:
-                unit_count += combined_papers_text.count(keyword.lower())
-
-            if unit_count >= 5:
-                priority = "🔴 High"
-            elif unit_count >= 3:
-                priority = "🟡 Medium"
-            elif unit_count >= 1:
-                priority = "🟢 Low"
-            else:
-                priority = "Not Found"
-
+        unit_summaries = compute_unit_summaries(syllabus_units, papers_data)
+        for summary in unit_summaries:
             st.write(
-                f"**{chapter}:** {unit_count} mentions — {priority}"
+                f"**{summary['unit_label']}:** {summary['mentions']} mentions — {summary['priority']}"
             )
 
-        st.subheader("🎯 Unit-wise Important Questions")
-
-        for unit_number, chapter in chapter_names.items():
-            st.markdown(f"### Unit {unit_number}: {chapter}")
-
-            questions = question_bank.get(chapter, [])
-
-            for question in questions:
-                st.write("• " + question)
-
-        for topic, count in sorted_topics:
-            if count >= 5:
-                priority = "High Priority 🔴"
-            elif count >= 3:
-                priority = "Medium Priority 🟡"
-            elif count >= 1:
-                priority = "Low Priority 🟢"
+        # Unit-wise Important Questions from Uploaded Papers
+        st.subheader("🎯 Unit-wise Important Questions (From Uploaded Papers)")
+        for unit in syllabus_units:
+            unit_full_label = f"{unit.raw_label}: {unit.title}"
+            unit_questions = [g for g in repeated_groups if g.matched_unit == unit_full_label]
+            st.markdown(f"### {unit_full_label}")
+            if unit_questions:
+                for q in unit_questions:
+                    st.write(f"• {q.question} ({q.priority_label}, {q.repeat_count}x)")
             else:
-                priority = "Not Found"
+                st.caption("No direct questions matched this unit in the uploaded papers.")
 
-            st.write(f"{topic}: {count} mentions — {priority}")
-                    # PDF DOWNLOAD REPORT
+        # Build Downloadable PDF Report
         report_lines = [
-            "EXAMPREP AI - EXAM ANALYSIS REPORT",
+            f"EXAMPREP AI - {subject.strip().upper()} ANALYSIS REPORT",
             "",
-            "TOPIC FREQUENCY ANALYSIS"
+            "REPEATED & PRIORITY QUESTIONS",
         ]
-
-        for topic, count in sorted_topics:
-            report_lines.append(f"{topic}: {count} mentions")
-
-        report_lines.append("")
-        report_lines.append("UNIT-WISE TOPIC FREQUENCY")
-
-        for chapter, keywords in unit_keywords.items():
-            count = sum(
-                combined_papers_text.count(k.lower())
-                for k in keywords
+        for idx, group in enumerate(repeated_groups[:20], start=1):
+            report_lines.append(
+                f"{idx}. {group.question} [{group.priority_label} | {group.repeat_count}x | {group.matched_unit}]"
             )
-            report_lines.append(f"{chapter}: {count} mentions")
 
-        report_lines.append("")
-        report_lines.append("IMPORTANT QUESTIONS")
+        report_lines.extend(["", "TOPIC FREQUENCY & PRIORITY ANALYSIS"])
+        for item in topic_results:
+            report_lines.append(
+                f"{item.topic}: {item.score}/100 ({item.mention_count} mentions) - {item.priority_label}"
+            )
 
-        for unit_number, chapter in chapter_names.items():
-            report_lines.append(f"Unit {unit_number}: {chapter}")
+        report_lines.extend(["", "UNIT-WISE SUMMARY"])
+        for summary in unit_summaries:
+            report_lines.append(
+                f"{summary['unit_label']}: {summary['mentions']} mentions - {summary['priority']}"
+            )
 
-            for question in question_bank.get(chapter, []):
-                report_lines.append("- " + question)
-
-        pdf_file = create_pdf_report("\n".join(report_lines))
+        pdf_file = create_pdf_report(report_lines)
+        safe_subject = "_".join(subject.strip().split()) or "Subject"
 
         st.download_button(
             label="📥 Download Analysis Report (PDF)",
             data=pdf_file,
-            file_name="ExamPrep_AI_Report.pdf",
-            mime="application/pdf"
+            file_name=f"ExamPrep_AI_{safe_subject}_Report.pdf",
+            mime="application/pdf",
         )
-        st.divider()
 
-st.markdown(
-    """
-    <div style="text-align:center; padding:20px;">
-        <h4>🎓 ExamPrep AI</h4>
-        <p>Smart Exam Preparation Assistant</p>
-        <p>Developed by: Vivek Singh</p>
-        <p>Enrollment No: 456</p>
-        <p>B.Tech CSE | Minor Project</p>
-        <small>Built with Python and Streamlit</small>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
-                
-
-        
+st.divider()
+st.markdown("""
+<div style="text-align:center; padding:20px;">
+    <p><strong>Developed by:</strong> Vivek Singh</p>
+    <p><strong>Team Members:</strong></p>
+    <p>Vaidik Agrawal | Vedant Sharma | Arvind Manhotra</p>
+    <p>Enrollment No: 0105CS241456</p>
+    <p>B.Tech CSE | Minor Project</p>
+</div>
+""", unsafe_allow_html=True)
